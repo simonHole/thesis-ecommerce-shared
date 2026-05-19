@@ -1,0 +1,348 @@
+openapi: 3.0.3
+info:
+  title: Thesis E-commerce API
+  description: |
+    Wspólna specyfikacja API dla obu architektur (monolit modularny i mikroserwisy).
+    Obie implementacje muszą zachowywać identyczne zachowanie zewnętrzne — te same
+    endpointy, payloady, kody błędów. Klient (k6) nie wie, do której wersji strzela.
+  version: 0.1.0
+servers:
+  - url: http://localhost:8080
+    description: Monolit
+  - url: http://localhost:8000
+    description: Mikroserwisy (Spring Cloud Gateway)
+
+tags:
+  - name: catalog
+    description: Przeglądanie produktów
+  - name: cart
+    description: Operacje na koszyku
+  - name: order
+    description: Składanie i przeglądanie zamówień
+  - name: payment
+    description: Płatności (mock)
+  - name: inventory
+    description: Stany magazynowe
+
+paths:
+  /api/v1/products:
+    get:
+      tags: [catalog]
+      summary: Lista produktów
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 0, minimum: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: category
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageOfProducts'
+
+  /api/v1/products/{id}:
+    get:
+      tags: [catalog]
+      summary: Szczegóły produktu
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/cart/{customerId}:
+    get:
+      tags: [cart]
+      summary: Pobierz koszyk klienta
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+
+  /api/v1/cart/{customerId}/items:
+    post:
+      tags: [cart]
+      summary: Dodaj pozycję do koszyka
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddToCartRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/cart/{customerId}/items/{productId}:
+    delete:
+      tags: [cart]
+      summary: Usuń pozycję z koszyka
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: productId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Usunięto
+
+  /api/v1/orders:
+    post:
+      tags: [order]
+      summary: Złóż zamówienie z aktualnego koszyka
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaceOrderRequest'
+      responses:
+        '201':
+          description: Utworzono
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Konflikt (brak stocku, koszyk pusty)
+
+  /api/v1/orders/{id}:
+    get:
+      tags: [order]
+      summary: Szczegóły zamówienia
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/payments:
+    post:
+      tags: [payment]
+      summary: Inicjuj płatność dla zamówienia
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InitiatePaymentRequest'
+      responses:
+        '202':
+          description: Przyjęto do przetwarzania
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+
+  /api/v1/inventory/{productId}:
+    get:
+      tags: [inventory]
+      summary: Stan magazynowy produktu
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryLevel'
+
+components:
+  schemas:
+    Product:
+      type: object
+      required: [id, name, priceCents, currency, category]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        priceCents: { type: integer, minimum: 0 }
+        currency: { type: string, example: PLN }
+        category: { type: string }
+
+    PageOfProducts:
+      type: object
+      required: [content, page, size, totalElements]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/Product' }
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer, format: int64 }
+
+    AddToCartRequest:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId: { type: string, format: uuid }
+        quantity: { type: integer, minimum: 1 }
+
+    Cart:
+      type: object
+      required: [customerId, items, totalCents, currency]
+      properties:
+        customerId: { type: string, format: uuid }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CartItem' }
+        totalCents: { type: integer }
+        currency: { type: string, example: PLN }
+
+    CartItem:
+      type: object
+      required: [productId, productName, quantity, unitPriceCents]
+      properties:
+        productId: { type: string, format: uuid }
+        productName: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        unitPriceCents: { type: integer }
+
+    PlaceOrderRequest:
+      type: object
+      required: [customerId, shippingAddress]
+      properties:
+        customerId: { type: string, format: uuid }
+        shippingAddress: { $ref: '#/components/schemas/Address' }
+
+    Order:
+      type: object
+      required: [id, customerId, status, totalCents, currency, items, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [PENDING, AWAITING_PAYMENT, PAID, FULFILLED, CANCELLED]
+        totalCents: { type: integer }
+        currency: { type: string, example: PLN }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderItem' }
+        shippingAddress: { $ref: '#/components/schemas/Address' }
+        createdAt: { type: string, format: date-time }
+
+    OrderItem:
+      type: object
+      required: [productId, quantity, unitPriceCents]
+      properties:
+        productId: { type: string, format: uuid }
+        productName: { type: string }
+        quantity: { type: integer }
+        unitPriceCents: { type: integer }
+
+    Address:
+      type: object
+      required: [street, city, postalCode, country]
+      properties:
+        street: { type: string }
+        city: { type: string }
+        postalCode: { type: string }
+        country: { type: string, example: PL }
+
+    InitiatePaymentRequest:
+      type: object
+      required: [orderId, method]
+      properties:
+        orderId: { type: string, format: uuid }
+        method:
+          type: string
+          enum: [CARD, BLIK, BANK_TRANSFER]
+
+    Payment:
+      type: object
+      required: [id, orderId, status, amountCents, currency]
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [PENDING, COMPLETED, FAILED]
+        amountCents: { type: integer }
+        currency: { type: string, example: PLN }
+
+    InventoryLevel:
+      type: object
+      required: [productId, available, reserved]
+      properties:
+        productId: { type: string, format: uuid }
+        available: { type: integer, minimum: 0 }
+        reserved: { type: integer, minimum: 0 }
+
+    ProblemDetail:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, format: uri }
+
+  responses:
+    BadRequest:
+      description: Nieprawidłowe żądanie
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    NotFound:
+      description: Zasób nie istnieje
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
